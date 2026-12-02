@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>UA Reader – Android 4.1+</title>
+    <style>
+        body {
+            font-family: sans-serif;
+            padding: 16px;
+            background: #f5f5f5;
+            color: #222;
+        }
+        .card {
+            background: #fff;
+            border-radius: 8px;
+            padding: 16px;
+            margin-bottom: 16px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+        }
+        .label {
+            font-size: 12px;
+            color: #666;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        .value {
+            font-size: 14px;
+            margin-top: 4px;
+            color: #222;
+            word-break: break-all;
+            -webkit-user-select: text;
+            user-select: text;
+        }
+        button {
+            width: 100%;
+            padding: 12px;
+            font-size: 14px;
+            border: none;
+            border-radius: 6px;
+            background: #0066cc;
+            color: #fff;
+            cursor: pointer;
+        }
+        button:active {
+            background: #004999;
+        }
+        .hint {
+            font-size: 12px;
+            color: #666;
+            margin-top: 8px;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="card">
+        <div class="label">User-Agent</div>
+        <div id="ua" class="value">Lade…</div>
+    </div>
+
+    <div class="card">
+        <div class="label">Erkannte Engine / Version</div>
+        <div id="version" class="value">–</div>
+    </div>
+
+    <div class="card">
+        <div class="label">WebKit-Version</div>
+        <div id="engine" class="value">–</div>
+    </div>
+
+    <div class="card">
+        <div class="label">Plattform / Android</div>
+        <div id="platform" class="value">–</div>
+    </div>
+
+    <button id="copyBtn" type="button">UA in Zwischenablage kopieren</button>
+    <div class="hint" id="hint"></div>
+
+    <script type="text/javascript">
+    (function () {
+        // ES3-kompatibel: kein "use strict", kein let/const, keine Pfeilfunktionen,
+        // keine Template-Literals, kein Promise, kein navigator.clipboard.
+        // Läuft auch auf der alten WebKit-WebView von Android 4.1–4.3.
+
+        function byId(id) {
+            return document.getElementById(id);
+        }
+
+        function setText(id, value) {
+            var el = byId(id);
+            if (!el) { return; }
+            try {
+                el.textContent = value;
+            } catch (e) {
+                el.innerHTML = String(value)
+                    .replace(/&/g, "&amp;")
+                    .replace(/</g, "&lt;")
+                    .replace(/>/g, "&gt;");
+            }
+        }
+
+        function safe(fn, fallback) {
+            try { return fn(); } catch (e) { return fallback; }
+        }
+
+        // ---------------------------------------------------------------
+        // 1) User-Agent auslesen
+        // ---------------------------------------------------------------
+        var ua = safe(function () {
+            if (navigator && navigator.userAgent) {
+                return String(navigator.userAgent);
+            }
+            return "User-Agent nicht verfügbar";
+        }, "User-Agent nicht verfügbar");
+
+        setText("ua", ua);
+
+        // ---------------------------------------------------------------
+        // 2) Version parsen
+        //    - Chrome/  => Chromium-WebView (Android 4.4+)
+        //    - Version/ => alte WebKit-WebView (Android 4.1–4.3)
+        // ---------------------------------------------------------------
+        var chromeMatch = safe(function () { return ua.match(/Chrome\/([0-9.]+)/); }, null);
+        var versionMatch = safe(function () { return ua.match(/Version\/([0-9.]+)/); }, null);
+        var webkitMatch = safe(function () { return ua.match(/AppleWebKit\/([0-9.]+)/); }, null);
+        var androidMatch = safe(function () { return ua.match(/Android\s+([0-9.]+)/i); }, null);
+
+        var versionText = "Nicht erkannt";
+        if (chromeMatch && chromeMatch[1]) {
+            versionText = "Chromium-WebView " + chromeMatch[1] + " (Android 4.4+)";
+        } else if (versionMatch && versionMatch[1]) {
+            versionText = "Legacy WebKit-WebView (Version/" + versionMatch[1] + ")";
+        }
+        setText("version", versionText);
+
+        var engineText = "Nicht erkannt";
+        if (webkitMatch && webkitMatch[1]) {
+            engineText = "AppleWebKit/" + webkitMatch[1];
+            if (!chromeMatch && webkitMatch[1].indexOf("534.") === 0) {
+                engineText = engineText + " (typisch Android 4.1–4.3)";
+            }
+        }
+        setText("engine", engineText);
+
+        // ---------------------------------------------------------------
+        // 3) Android-Version
+        // ---------------------------------------------------------------
+        var platformText = "Unbekannt";
+        if (androidMatch && androidMatch[1]) {
+            platformText = "Android " + androidMatch[1];
+        } else if (ua.indexOf("Linux") !== -1) {
+            platformText = "Linux (vermutlich Android)";
+        } else {
+            platformText = "Nicht Android / Desktop";
+        }
+        setText("platform", platformText);
+
+        // ---------------------------------------------------------------
+        // 4) Kopieren – Legacy-Fallback-Kette
+        //    Android 4.1–4.3 unterstützt execCommand("copy") oft nicht,
+        //    daher am Ende: Text markieren, Nutzer kopiert manuell.
+        // ---------------------------------------------------------------
+        var copyBtn = byId("copyBtn");
+        var uaBox   = byId("ua");
+        var hint    = byId("hint");
+
+        function selectText(el) {
+            try {
+                if (window.getSelection && document.createRange) {
+                    var range = document.createRange();
+                    range.selectNodeContents(el);
+                    var sel = window.getSelection();
+                    sel.removeAllRanges();
+                    sel.addRange(range);
+                    return true;
+                }
+            } catch (e) {}
+            return false;
+        }
+
+        function resetButton() {
+            setTimeout(function () {
+                copyBtn.innerHTML = "UA in Zwischenablage kopieren";
+                hint.innerHTML = "";
+            }, 2500);
+        }
+
+        function onCopyClick() {
+            var ok = false;
+
+            // a) execCommand("copy") – funktioniert ab ~Android 4.4 zuverlässig
+            try {
+                var ta = document.createElement("textarea");
+                ta.value = ua;
+                ta.style.position = "absolute";
+                ta.style.left = "-9999px";
+                ta.style.top = "0";
+                ta.setAttribute("readonly", "readonly");
+                document.body.appendChild(ta);
+                ta.focus();
+                ta.select();
+                ok = document.execCommand("copy");
+                document.body.removeChild(ta);
+            } catch (e) {
+                ok = false;
+            }
+
+            // b) Fallback: Text markieren, Nutzer kopiert per Long-Press
+            if (!ok) {
+                ok = selectText(uaBox);
+                if (ok) {
+                    copyBtn.innerHTML = "Markiert – jetzt lang drücken zum Kopieren";
+                    hint.innerHTML = "Tipp: Text oben ist ausgewählt. Länger auf den markierten Text drücken und 'Kopieren' wählen.";
+                } else {
+                    copyBtn.innerHTML = "Bitte manuell markieren";
+                    hint.innerHTML = "Text oben lange drücken und 'Alles auswählen' → 'Kopieren'.";
+                }
+            } else {
+                copyBtn.innerHTML = "Kopiert!";
+                hint.innerHTML = "";
+            }
+
+            resetButton();
+        }
+
+        if (copyBtn) {
+            // onclick-Property ist die kompatibelste Methode (funktioniert
+            // in wirklich jedem Browser seit IE5 bis Android 4.1-WebView)
+            copyBtn.onclick = onCopyClick;
+        }
+    })();
+    </script>
+
+</body>
+</html>
